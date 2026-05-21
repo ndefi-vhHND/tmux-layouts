@@ -1,0 +1,10 @@
+{
+  "name": "dev",
+  "root": "~/src/app",
+  "windows": [
+    { "name": "edit", "cmd": "nvim" },
+    { "name": "shell", "cmd": "" },
+    { "name": "tests", "cmd": "npm test -- --watch" },
+    { "name": "logs", "cmd": "tail -f logs/dev.log" }
+  ]
+}
