@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# tmux-up: build a tmux session from a versioned JSON layout.
+set -euo pipefail
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+LAYOUT_DIR="$REPO_DIR/layouts"
+
+# shellcheck source=../lib/layout.sh
+. "$REPO_DIR/lib/layout.sh"
+
+usage() {
+  cat <<'EOF'
+usage: tmux-up [options]
+
+  --layout NAME    layout name from layouts/ or a path to a .json file
+  --session NAME   tmux session name (default: the layout name)
+  --attach         attach to the session after it is built
+  --dry-run        print the tmux commands instead of running them
+  --list           list the layouts in layouts/
+  -h, --help       show this help
+
+exit codes: 0 ok, 2 bad arguments or missing layout, 3 tmux not found
+EOF
+}
+
+list_layouts() {
+  local file
+  for file in "$LAYOUT_DIR"/*.json; do
+    [ -e "$file" ] || continue
+    printf '%s\n' "$(basename "$file" .json)"
+  done
+}
+
+resolve_layout() {
+  case "$1" in
+    */*) printf '%s\n' "$1" ;;
+    *) printf '%s\n' "$LAYOUT_DIR/$1.json" ;;
+  esac
+}
+
+sanitize_name() {
+  printf '%s' "$1" | tr -c '[:alnum:]_-' '-' | cut -c1-40
+}
+
+expand_home() {
+  case "$1" in
+    "~") printf '%s\n' "$HOME" ;;
+    "~/"*) printf '%s\n' "$HOME/${1#\~/}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+plan_new_session() {
+  local session=$1 name=$2 cmd=$3 line
+  line="tmux new-session -d -s $session -n $name"
+  if [ -n "$LAYOUT_ROOT" ]; then
+    line="$line -c $(expand_home "$LAYOUT_ROOT")"
+  fi
+  if [ -n "$cmd" ]; then
+    line="$line $cmd"
+  fi
+  printf '%s\n' "$line"
+}
+
+plan_new_window() {
+  local session=$1 name=$2 cmd=$3 line
+  line="tmux new-window -d -t $session -n $name"
+  if [ -n "$LAYOUT_ROOT" ]; then
+    line="$line -c $(expand_home "$LAYOUT_ROOT")"
+  fi
+  if [ -n "$cmd" ]; then
+    line="$line $cmd"
+  fi
+  printf '%s\n' "$line"
+}
+
+main() {
+  local layout="" session="" attach=0 dry_run=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --layout)
+        [ $# -ge 2 ] || tmuxup_die "--layout needs a value" 2
+        layout=$2
+        shift 2
+        ;;
+      --layout=*)
+        layout=${1#*=}
+        shift
+        ;;
+      --session)
+        [ $# -ge 2 ] || tmuxup_die "--session needs a value" 2
+        session=$2
+        shift 2
+        ;;
+      --session=*)
+        session=${1#*=}
+        shift
+        ;;
+      --attach)
+        attach=1
+        shift
+        ;;
+      --dry-run)
+        dry_run=1
+        shift
+        ;;
+      --list)
+        list_layouts
+        return 0
+        ;;
+      -h|--help)
+        usage
+        return 0
+        ;;
+      *)
+        usage >&2
+        tmuxup_die "unknown option: $1" 2
+        ;;
+    esac
+  done
+
+  [ -n "$layout" ] || tmuxup_die "no layout given, try --list" 2
+  load_layout "$(resolve_layout "$layout")"
+
+  [ -n "$session" ] || session=$LAYOUT_NAME
+  session=$(sanitize_name "$session")
+  [ -n "$session" ] || tmuxup_die "empty session name" 2
+
+  local plan=()
+  local index=0
+  local name cmd
+  while [ "$index" -lt "${#WINDOW_NAMES[@]}" ]; do
+    name=$(sanitize_name "${WINDOW_NAMES[$index]}")
+    [ -n "$name" ] || name="win$index"
+    cmd=${WINDOW_CMDS[$index]}
+    if [ "$index" -eq 0 ]; then
+      plan+=("$(plan_new_session "$session" "$name" "$cmd")")
+    else
+      plan+=("$(plan_new_window "$session" "$name" "$cmd")")
+    fi
+    index=$((index + 1))
+  done
+
+  if [ "$attach" -eq 1 ]; then
+    plan+=("tmux attach -t $session")
+  fi
+
+  if [ "$dry_run" -eq 1 ]; then
+    printf '%s\n' "${plan[@]}"
+    return 0
+  fi
+
+  command -v tmux >/dev/null 2>&1 || tmuxup_die "tmux is not on PATH" 3
+  local line
+  for line in "${plan[@]}"; do
+    eval "$line"
+  done
+}
+
+main "$@"
