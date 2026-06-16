@@ -1,0 +1,9 @@
+{
+  "name": "ssh-ops",
+  "root": "~/.ssh",
+  "windows": [
+    { "name": "hosts", "cmd": "nvim ~/.ssh/config" },
+    { "name": "tunnel", "cmd": "ssh -N bastion" },
+    { "name": "audit", "cmd": "ssh-keygen -l -f ~/.ssh/id_ed25519.pub" }
+  ]
+}
